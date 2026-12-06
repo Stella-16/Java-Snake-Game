@@ -3,6 +3,7 @@ package xjx.snake;
 import javax.swing.*;
 import java.awt.*;
 import java.util.*;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
@@ -42,11 +43,12 @@ class path{
  */
 public class AISnake {
     private Scene GameUI;//游戏主界面
-    private Deque<Body> body = new LinkedList<>();//用于描述蛇身体节点的数组，保存蛇身体各个节点的坐标
+    private Deque<Body> body = new ConcurrentLinkedDeque<>();//蛇身节点（并发安全，便于玩家蛇随时读取坐标做碰撞判定）
     private final ImageIcon headIcon;
     private final ImageIcon bodyIcon;
 
     private ScheduledExecutorService executor;
+    private volatile Pos lastHead;//上一步的蛇头坐标，用于识别与玩家蛇的对穿
 
     static Comparator<pair> cmp_min = pair::compare_min;//最小值优先
     static Comparator<path> path_cmp_min = path::campare;
@@ -346,20 +348,6 @@ public class AISnake {
         }
     }
 
-    /** 检查下一步是否吃到食物：炸弹直接淘汰 AI；普通食物/子弹移除后保留尾节增长 */
-    private boolean checkEat(Pos next){
-        int kind = GameUI.getFoodKind(next);
-        if(kind == -1) return false;
-        if(kind == 6){//吃到炸弹，AI 同样死亡
-            new Music("music//over.wav").start();
-            GameUI.removeFood(new Pos(next.x, next.y));
-            goDie();
-            return true;
-        }
-        GameUI.removeFood(new Pos(next.x, next.y));
-        return true;
-    }
-
     //AI 死亡判定：出界、撞砖墙(3)、撞到自己身体(4)、撞到玩家蛇身(1)
     private boolean checkDeath(Pos coor){
         int[][] map = GameUI.getMap();
@@ -368,31 +356,77 @@ public class AISnake {
         return map[coor.x][coor.y] == 3 || map[coor.x][coor.y] == 4 || map[coor.x][coor.y] == 1;
     }
 
-    /** 朝 next 移动一步：先做死亡判定，再添头；未吃到食物去尾，吃到食物保留尾节并更新长度 */
+    /** 朝 next 移动一步：先做死亡判定，再吃掉食物，最后标记自身；未吃到食物去尾，吃到食物保留尾节并更新长度 */
     private void moveOneStep(Pos next){//朝着next位置移动一步
-        if(checkDeath(next)){//撞墙/出界/撞到自己，直接淘汰
+        Body cur = body.peekFirst();
+        if(cur != null) lastHead = new Pos(cur.coor.x, cur.coor.y);//记下移动前的蛇头位置
+        if(checkDeath(next)){//撞墙/出界/撞到自己/撞到玩家，直接淘汰
             new Music("music//over.wav").start();
             goDie();
             return;
         }
+
+        //先结算食物：拿到种类并摘除，避免“先标 4 再摘食物”把刚标记的蛇身格擦成空地
+        int kind = GameUI.getFoodKind(next);
+        if(kind == 5){//吃到炸弹，AI 同样死亡
+            new Music("music//over.wav").start();
+            GameUI.removeFood(new Pos(next.x, next.y));
+            goDie();
+            return;
+        }
+        boolean ate = kind != -1;
+        if(ate){
+            GameUI.removeFood(new Pos(next.x, next.y));
+        }
+
         Pos next_coor = new Pos(next.x, next.y);
         Body next_node = new Body(next_coor, headIcon);
+        GameUI.setMap(next.x, next.y, 4);//先标记地图，再挂蛇身，保证另一条蛇不会走到未标记的身体上
         body.addFirst(next_node);//添头
 
-        GameUI.setMap(next.x, next.y, 4);
         next_node.label.setVisible(true);
         GameUI.add(next_node.label);
 
-        if(!checkEat(next)){//没有吃到食物
+        if(!ate){//没有吃到食物
             Body tail = body.pollLast();//去尾
             if (tail != null) {
-                GameUI.setMap(tail.coor.x, tail.coor.y, 0);
+                if(!tail.coor.equal(next_coor)){
+                    GameUI.setMap(tail.coor.x, tail.coor.y, 0);
+                }
                 tail.label.setVisible(false);
                 GameUI.remove(tail.label);
             }
         }else{//吃到了食物
             GameUI.updateInfos("AILength", "" + body.size());
         }
+
+        GameUI.checkAIHitPlayer();//按真实坐标复核与玩家蛇的碰撞，防止地图标记滞后造成穿身
+    }
+
+    /** AI 蛇头当前坐标 */
+    public Pos getHead(){
+        Body b = body.peekFirst();
+        return b == null ? null : new Pos(b.coor.x, b.coor.y);
+    }
+
+    /** AI 蛇尾当前坐标 */
+    public Pos getTail(){
+        Body b = body.peekLast();
+        return b == null ? null : new Pos(b.coor.x, b.coor.y);
+    }
+
+    /** 上一步的蛇头坐标，用于识别与玩家蛇互换位置的对穿 */
+    public Pos getLastHead(){
+        return lastHead;
+    }
+
+    /** AI 全身坐标快照，供玩家蛇做碰撞判定 */
+    public Vector<Pos> getBodyCoords(){
+        Vector<Pos> res = new Vector<>();
+        for(Body node : body){
+            res.add(new Pos(node.coor.x, node.coor.y));
+        }
+        return res;
     }
 
     private void removeAll(){
@@ -404,10 +438,12 @@ public class AISnake {
 
     /** AI 淘汰：关停线程，暂停并标记 ai_die */
     public void goDie(){
+        if(GameUI.ai_die) return;//避免同一帧被重复触发
         quit();
         GameUI.pause = true;
         GameUI.quit = true;
         GameUI.ai_die = true;
+        GameUI.repaint();
     }
 
     /** 重新开始：移除界面上的 AI 蛇节点并关停线程 */
@@ -439,7 +475,7 @@ public class AISnake {
         Vector<Pos> food_coors = GameUI.getAllFoodCoor();
 
         for (Pos food : food_coors) {
-            if(GameUI.getFoodKind(food) == 6) continue;//炸弹不作为 AI 目标，主动避开
+            if(GameUI.getFoodKind(food) == 5) continue;//炸弹不作为 AI 目标，主动避开
             Pos goal = new Pos(food.x, food.y);//将这个食物设为目标
             path path_to_food = AStar(GameUI.getMap(), head, goal);//寻找通往这个食物的最短路径
             if(path_to_food.cost > 0){//证明这个路径存在

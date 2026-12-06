@@ -30,22 +30,24 @@ public class Help extends JDialog {
                 "在游戏界面按ESC键可以直接重新开始游戏，按空格键可以实现暂停和开始。\n\n" +
                 "菜单栏的设置菜单可以更改贪吃蛇头部图片、身体图片、速度、背景，" +
                 "设置网格和边框是否可见，以及切换单人/对抗模式。\n\n" +
-                "游戏界面右边会显示你的当前长度、得分，以及当前拥有的子弹数。\n\n" +
+                "游戏界面右边会显示你的当前长度、得分、食物数量，以及历史最高分和当前难度。\n\n" +
                 "游戏中有多种食物，它们对应的分值不同，出现的概率也不同；食物存活一段时间后会自动消失并刷新。\n\n" +
-                "游戏中玩家蛇可以通过按Shift键来发射子弹击毁障碍物，子弹通过吃特定的食物获得。\n\n" +
-                "吃子弹不增加得分，仅增加长度；子弹产生的概率在所有食物中最低。\n\n" +
-                "AI蛇通过A*算法寻路，会主动避开炸弹、箱子和死角。\n\n";
+                "场上还有炸弹，吃到会直接淘汰；还有可以推动的箱子，推着走会明显变慢。\n\n" +
+                "开局可以选择休闲/标准/困难三档难度，难度会影响起手速度、炸弹概率和场上食物数量。\n\n" +
+                "AI蛇通过A*算法寻路，会主动避开炸弹、箱子和死角。\n\n" +
+                "每局结束成绩会并入本地历史榜，菜单栏“战绩 → 历史记录”可以查看历史前五的成绩。\n\n";
 
         String enText = "How to play Snake Game:\n\n" +
                 "Use the arrow keys or W A S D to steer your snake.\n\n" +
                 "Press ESC to restart immediately. Press SPACE to pause and resume.\n\n" +
                 "The Settings menu lets you change the head and body skin, speed, background, " +
                 "show or hide the grid and the border, and switch between solo and battle mode.\n\n" +
-                "The right panel shows your current length, score and remaining bullets.\n\n" +
+                "The right panel shows your length, score, food count, all-time best score and current level.\n\n" +
                 "Foods have different values and spawn chances. Each food disappears after a while and is replaced.\n\n" +
-                "Press SHIFT to fire a bullet and destroy a wall. Bullets come from a special food.\n\n" +
-                "Bullet food gives no score, only extra length; it is the rarest of all foods.\n\n" +
-                "The AI snake uses A* pathfinding and avoids bombs, boxes and dead ends.\n\n";
+                "Bombs on the board kill you instantly; boxes can be pushed, and pushing slows you down.\n\n" +
+                "Choose Casual / Normal / Hard at start; the level changes start speed, bomb rate and food count.\n\n" +
+                "The AI snake uses A* pathfinding and avoids bombs, boxes and dead ends.\n\n" +
+                "Each game's score joins the local board; open Records - Score History to see the top five.\n\n";
 
         JTextArea J1 = new JTextArea(Lang.t(enText, zhText));
         J1.setFocusable(false);

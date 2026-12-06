@@ -1,0 +1,16 @@
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Java 编译产物
+*.class
+out/
+bin/
+target/
+
+# 运行产物
+highscore.txt
+
+# 日志
+*.log

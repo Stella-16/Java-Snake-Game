@@ -35,18 +35,20 @@ public class Scene extends JFrame{
     private final JLabel label2 = new JLabel(Lang.t("Time:", "时间："));
     private final JLabel label3 = new JLabel(Lang.t("Score:", "得分："));
     private final JLabel label4 = new JLabel(Lang.t("Foods:", "食物："));
-    private final JLabel label5 = new JLabel(Lang.t("Bullets:", "子弹："));
     private final JLabel label6 = new JLabel(Lang.t("AI Length:", "AI 长度："));
     private final JLabel label7 = new JLabel(Lang.t("Food Pos:", "食物坐标："));
     private final JLabel label8 = new JLabel(Lang.t("Status:", "状态："));
+    private final JLabel label9 = new JLabel(Lang.t("Best:", "最高分："));
+    private final JLabel label10 = new JLabel(Lang.t("Level:", "难度："));
     private final JLabel FoodCoor = new JLabel("");
     private final JLabel AILength = new JLabel("1");
     private final JLabel Length = new JLabel("1");
     private final JLabel Score = new JLabel("0");
     private final JLabel Time = new JLabel("");
     private final JLabel Amount = new JLabel("0");
-    private final JLabel Weapon = new JLabel("5");
     private final JLabel Status = new JLabel("eating");
+    private final JLabel Best = new JLabel("0");
+    private final JLabel Level = new JLabel("");
 
     private final HashMap<String, JLabel> infos = new HashMap<>();
     private final HashMap<Integer, JLabel> walls = new HashMap<>();
@@ -92,6 +94,15 @@ public class Scene extends JFrame{
     private int speedIndex = 1;                               //当前速度档位序号，默认“行走”
     private static final int SPEED_DEFAULT_INDEX = 1;         //每局开始时的统一初始速度档（Walk=500ms），保证各局起手速度一致
     private final int[] speedDelay = {600, 500, 200, 100};    //四档速度对应的刷新间隔(ms)
+    private int difficulty = 1;                               //难度：0=休闲 1=标准 2=困难
+    private boolean newRecord = false;                        //本局是否刷新了最高分
+    private int newRank = -1;                                 //本局在历史榜上的名次（-1 表示未上榜）
+    private int eatenCount = 0;                               //本局吃掉的普通食物个数
+    private long roundStartAt = System.currentTimeMillis();    //本局开始计时点
+    private long pausedTotal = 0L;                            //本局累计暂停时长（毫秒）
+    private long pauseAt = 0L;                                //本次暂停开始时刻，0 表示当前不在暂停
+    private RecordCard recordCardDialog;                      //破纪录弹出的战绩卡
+    private static final double[] BOMB_RATE = {0.05, 0.08, 0.14};//各难度下炸弹出现概率
     private javax.swing.Timer clickTimer;                     //连击判定计时器，用于区分双击/三击
     private int clickCount = 0;                                //本次连击累计点击次数
     public final int pixel_per_unit = 31;       //每个网格的像素数目
@@ -123,7 +134,12 @@ public class Scene extends JFrame{
         return snake;
     }
 
-    /** 查询指定坐标上食物的种类：-1=无食物，0~4=普通食物，5=子弹，6=炸弹 */
+    /** 获取 AI 蛇对象，未初始化时返回 null */
+    public AISnake getAISnake(){
+        return ai;
+    }
+
+    /** 查询指定坐标上食物的种类：-1=无食物，0~4=普通食物，5=炸弹，6~8=汉堡/薯条/鸡块 */
     public int getFoodKind(Pos p){
         return food == null ? -1 : food.getFoodKind(p);
     }
@@ -131,6 +147,14 @@ public class Scene extends JFrame{
     /** 设置地图上指定格子的编码值 */
     public synchronized void setMap(int i, int j, int e){
         gameMap[i][j] = e;
+    }
+
+    /** 尝试把指定格标记为食物(2)：只有该格此刻仍为空地才成功，避免覆盖蛇身/箱子造成穿身 */
+    public synchronized boolean tryPlaceFood(Pos p){
+        if(p == null || p.x < 0 || p.x >= gameMap.length || p.y < 0 || p.y >= gameMap[0].length) return false;
+        if(gameMap[p.x][p.y] != 0) return false;
+        gameMap[p.x][p.y] = 2;
+        return true;
     }
 
     public void initMenuBar(){
@@ -144,7 +168,10 @@ public class Scene extends JFrame{
         Help.setFont(f);
         JMenu About = new JMenu(Lang.t("About", "关于"));
         About.setFont(f);
+        JMenu Records = new JMenu(Lang.t("Records", "战绩"));
+        Records.setFont(f);
         bar.add(Settings);
+        bar.add(Records);
         bar.add(Help);
         bar.add(About);
 
@@ -174,6 +201,11 @@ public class Scene extends JFrame{
         JMenuItem help = new JMenuItem(Lang.t("Guide...", "玩法说明..."));
         help.setFont(f2);
         Help.add(help);
+
+        JMenuItem history = new JMenuItem(Lang.t("Score History...", "历史记录..."));
+        history.setFont(f2);
+        history.addActionListener(e -> showHistoryDialog());
+        Records.add(history);
 
         JMenuItem about = new JMenuItem(Lang.t("About...", "关于..."));
         about.setFont(f2);
@@ -316,9 +348,11 @@ public class Scene extends JFrame{
 
     public void initRightBar(){
         remove(label);remove(label2);remove(label3);remove(label4);
-        remove(label5);remove(label6);remove(label7);
+        remove(label6);remove(label7);remove(label8);
+        remove(label9);remove(label10);
         remove(FoodCoor);remove(AILength);remove(Length);
-        remove(Score);remove(Time);remove(Amount);remove(Weapon);remove(p);
+        remove(Score);remove(Time);remove(Amount);remove(p);
+        remove(Status);remove(Best);remove(Level);
 
         //布局
         int info_x = padding*3 + gameMap[0].length*pixel_per_unit;
@@ -331,8 +365,6 @@ public class Scene extends JFrame{
             add(Score);Score.setBounds(info_x, 155, 80, 20);Score.setFont(f);
             add(label4);label4.setBounds(info_x, 190, 80, 20);label4.setFont(f);
             add(Amount);Amount.setBounds(info_x, 215, 80, 20);Amount.setFont(f);
-            add(label5);label5.setBounds(info_x, 250, 80, 20);label5.setFont(f);
-            add(Weapon);Weapon.setBounds(info_x, 275, 80, 20);Weapon.setFont(f);
         }else if(gameMode == 1){//ai snake
             add(label6);label6.setBounds(info_x, 10, 80, 20);label6.setFont(f);
             add(AILength);AILength.setBounds(info_x, 35, 80, 20);AILength.setFont(f);
@@ -351,14 +383,19 @@ public class Scene extends JFrame{
             add(Score);Score.setBounds(info_x, 155, 80, 20);Score.setFont(f);
             add(label4);label4.setBounds(info_x, 190, 80, 20);label4.setFont(f);
             add(Amount);Amount.setBounds(info_x, 215, 80, 20);Amount.setFont(f);
-            add(label5);label5.setBounds(info_x, 250, 80, 20);label5.setFont(f);
-            add(Weapon);Weapon.setBounds(info_x, 275, 80, 20);Weapon.setFont(f);
             add(p);p.setBounds(info_x, 300, 70, 1);p.setBorder(BorderFactory.createLineBorder(Color.white));
             add(label6);label6.setBounds(info_x, 315, 80, 20);label6.setFont(f);
             add(AILength);AILength.setBounds(info_x, 340, 80, 20);AILength.setFont(f);
             add(label7);label7.setBounds(info_x, 365, 80, 20);label7.setFont(f);
             add(FoodCoor);FoodCoor.setBounds(info_x, 390, 80, 20);FoodCoor.setFont(f);
         }
+        //最高分与难度：对抗模式挂在 AI 信息下方，单人/AI 模式填补子弹栏留下的空位
+        int extra_y = (gameMode == 2) ? 430 : 250;
+        add(label9);label9.setBounds(info_x, extra_y, 80, 20);label9.setFont(f);
+        add(Best);Best.setBounds(info_x, extra_y + 25, 80, 20);Best.setFont(f);
+        add(label10);label10.setBounds(info_x, extra_y + 60, 80, 20);label10.setFont(f);
+        add(Level);Level.setBounds(info_x, extra_y + 85, 80, 20);Level.setFont(f);
+
         //初始化这些Label组成的Hashmap
         infos.put("FoodCoor", FoodCoor);            //食物坐标
         infos.put("AILength", AILength);            //AI长度
@@ -366,7 +403,6 @@ public class Scene extends JFrame{
         infos.put("Score", Score);                  //当前得分
         infos.put("Time", Time);                    //所花时间
         infos.put("Amount", Amount);                //食物个数
-        infos.put("Weapon", Weapon);                //剩余子弹
         infos.put("Status", Status);                //当前状态
 
         //字体颜色，为了便于分辨，设为白色
@@ -374,7 +410,6 @@ public class Scene extends JFrame{
         label2.setForeground(Color.white);
         label3.setForeground(Color.white);
         label4.setForeground(Color.white);
-        label5.setForeground(Color.white);
         label6.setForeground(Color.white);
         label7.setForeground(Color.white);
         label8.setForeground(Color.white);
@@ -384,8 +419,179 @@ public class Scene extends JFrame{
         Score.setForeground(Color.white);
         Time.setForeground(Color.white);
         Amount.setForeground(Color.white);
-        Weapon.setForeground(Color.white);
         Status.setForeground(Color.white);
+        Best.setForeground(new Color(255, 226, 130));
+        Level.setForeground(new Color(150, 220, 255));
+
+        Best.setText("" + HighScore.get());
+        Level.setText(difficultyName());
+    }
+
+    //当前难度名称（随语言切换）
+    private String difficultyName(){
+        if(difficulty == 0) return Lang.t("Casual", "休闲");
+        if(difficulty == 2) return Lang.t("Hard", "困难");
+        return Lang.t("Normal", "标准");
+    }
+
+    //当前难度下的炸弹出现概率
+    public double getBombRate(){
+        if(difficulty < 0) return BOMB_RATE[0];
+        if(difficulty >= BOMB_RATE.length) return BOMB_RATE[BOMB_RATE.length - 1];
+        return BOMB_RATE[difficulty];
+    }
+
+    //当前难度对场上保底食物数量的修正：休闲多吃一个，困难少吃一个
+    public int getFoodBonus(){
+        if(difficulty == 0) return 1;
+        if(difficulty == 2) return -1;
+        return 0;
+    }
+
+    //当前玩家得分（无玩家蛇时返回 0）
+    public int getScore(){
+        return snake == null ? 0 : snake.getPoint();
+    }
+
+    //新一局开始：清零本局统计并重新计时
+    private void resetRoundStats(){
+        eatenCount = 0;
+        roundStartAt = System.currentTimeMillis();
+        pausedTotal = 0L;
+        pauseAt = 0L;
+    }
+
+    //暂停开关；只累计真实暂停时长，避免挂机把存活时间算进去
+    private void markPause(boolean on){
+        if(on){
+            if(pauseAt == 0L) pauseAt = System.currentTimeMillis();
+        } else if(pauseAt != 0L){
+            pausedTotal += System.currentTimeMillis() - pauseAt;
+            pauseAt = 0L;
+        }
+    }
+
+    //本局有效存活时长（毫秒）：总耗时减去暂停时间
+    private long livedMillis(){
+        long end = pauseAt != 0L ? pauseAt : System.currentTimeMillis();
+        return Math.max(0L, end - roundStartAt - pausedTotal);
+    }
+
+    //存活时长格式化成 mm:ss
+    private String livedText(){
+        long sec = livedMillis() / 1000L;
+        return String.format("%02d:%02d", sec / 60, sec % 60);
+    }
+
+    //玩家蛇当前实际长度（蛇头 + 蛇身节数）
+    private int snakeLength(){
+        return snake == null ? 0 : snake.getBodyCoords().size();
+    }
+
+    //玩家蛇被淘汰：暂停游戏、标记死亡，并结算最高分
+    public void onPlayerDie(){
+        if(die) return;//已经结算过，避免同一帧被重复触发
+        quit = true;
+        markPause(true);//冻结计时，存活时长不含结算之后的等待时间
+        pause = true;
+        die = true;
+        newRank = HighScore.submit(getScore());//结算历史榜，返回本局名次（未上榜为 -1）
+        newRecord = newRank > 0;
+        Best.setText("" + HighScore.get());
+        repaint();
+
+        //刷新纪录时弹出战绩卡（在 EDT 上创建，避免与绘制线程抢资源）
+        if(newRecord){
+            final int s = getScore(), e = eatenCount, l = snakeLength(), r = newRank;
+            final String t = livedText();
+            javax.swing.SwingUtilities.invokeLater(() -> showRecordCard(s, e, t, l, r));
+        }
+    }
+
+    //弹出破纪录战绩卡；同一时刻只保留一张
+    private void showRecordCard(int score, int eaten, String lived, int length, int rank){
+        if(recordCardDialog != null){
+            recordCardDialog.stopAnime();
+            recordCardDialog.dispose();
+        }
+        recordCardDialog = new RecordCard(this, score, eaten, lived, length, rank,
+                gameMode, chosenHead);
+    }
+
+    //关闭战绩卡（重新开局或换模式时调用）
+    private void closeRecordCard(){
+        if(recordCardDialog != null){
+            recordCardDialog.stopAnime();
+            recordCardDialog.dispose();
+            recordCardDialog = null;
+        }
+    }
+
+    //玩家蛇走完后，按真实坐标复核与 AI 蛇的碰撞：撞到 AI 蛇头算对撞，同归于尽；撞到 AI 蛇身则玩家淘汰
+    public void checkPlayerHitAI(){
+        if(snake == null || ai == null) return;
+        if(quit || die || ai_die) return;
+
+        Pos h = snake.getHead();
+        if(h == null) return;
+
+        Pos aiHead = ai.getHead();
+        boolean hitHead = false, hitBody = false;
+        for(Pos c : ai.getBodyCoords()){
+            if(!c.equal(h)) continue;
+            if(aiHead != null && c.equal(aiHead)) hitHead = true;
+            else hitBody = true;
+        }
+
+        //互换位置判定：玩家走到 AI 上一步的蛇头格，且 AI 正好走到玩家的上一步蛇头格，属于对穿，双方同归于尽
+        Pos myPrev = snake.getLastHead();
+        Pos aiPrev = ai.getLastHead();
+        if(!hitHead && !hitBody && myPrev != null && aiPrev != null && aiHead != null
+                && h.equal(aiPrev) && aiHead.equal(myPrev)){
+            hitHead = true;
+        }
+
+        if(hitHead){//头对头：双方同时淘汰
+            new Music("music//over.wav").start();
+            ai.goDie();
+            onPlayerDie();
+        }else if(hitBody){//撞到 AI 身体：玩家淘汰
+            snake.die();
+        }
+    }
+
+    //AI 蛇走完后，按真实坐标复核与玩家蛇的碰撞
+    public void checkAIHitPlayer(){
+        if(snake == null || ai == null) return;
+        if(quit || die || ai_die) return;
+
+        Pos h = ai.getHead();
+        if(h == null) return;
+
+        Pos pHead = snake.getHead();
+        boolean hitHead = false, hitBody = false;
+        for(Pos c : snake.getBodyCoords()){
+            if(!c.equal(h)) continue;
+            if(pHead != null && c.equal(pHead)) hitHead = true;
+            else hitBody = true;
+        }
+
+        //互换位置判定：与玩家侧对称，防止两条蛇对穿而不判死
+        Pos aiPrev = ai.getLastHead();
+        Pos pPrev = snake.getLastHead();
+        if(!hitHead && !hitBody && aiPrev != null && pPrev != null && pHead != null
+                && h.equal(pPrev) && pHead.equal(aiPrev)){
+            hitHead = true;
+        }
+
+        if(hitHead){//头对头：双方同时淘汰
+            new Music("music//over.wav").start();
+            onPlayerDie();
+            ai.goDie();
+        }else if(hitBody){//AI 撞到玩家身体：AI 淘汰
+            new Music("music//over.wav").start();
+            ai.goDie();
+        }
     }
 
     public void initUI(){
@@ -447,24 +653,28 @@ public class Scene extends JFrame{
                     }
                 }
 
-                //显示淘汰信息：按棋盘区域水平居中，避免长文案被右侧信息栏或窗口边缘裁切
-                if(die || ai_die) {
-                    Font msgFont = new Font("微软雅黑",Font.BOLD | Font.ITALIC,28);
-                    g.setFont(msgFont);
+                //暂停遮罩：半透明覆盖棋盘，并提示按空格继续
+                if(pause && !die && !ai_die) {
+                    int bx = padding, by = padding;
+                    int bw = cols * pixel_per_unit, bh = rows * pixel_per_unit;
+                    g.setColor(new Color(8, 12, 20, 145));
+                    g.fillRect(bx, by, bw, bh);
+
+                    g.setFont(new Font("微软雅黑", Font.BOLD, 36));
                     g.setColor(Color.white);
+                    String p1 = Lang.t("Paused", "已暂停");
+                    java.awt.FontMetrics pm = g.getFontMetrics();
+                    g.drawString(p1, bx + bw / 2 - pm.stringWidth(p1) / 2, by + bh / 2 - 4);
 
-                    int centerX = padding + cols*pixel_per_unit/2;//棋盘区域水平中心（不含右侧信息栏）
-                    int centerY = padding + rows*pixel_per_unit/2;//棋盘区域垂直中心
-
-                    String main = die ? Lang.t("You Died", "你被淘汰了") : Lang.t("AI Eliminated", "AI 已被淘汰");
-                    String sub = Lang.t("Press Esc to Restart", "按 Esc 重新开始");
-                    java.awt.FontMetrics fm = g.getFontMetrics();
-
-                    int wMain = fm.stringWidth(main);
-                    g.drawString(main, centerX - wMain/2, centerY - 12);
-                    int wSub = fm.stringWidth(sub);
-                    g.drawString(sub, centerX - wSub/2, centerY + 24);
+                    g.setFont(new Font("微软雅黑", Font.PLAIN, 18));
+                    g.setColor(new Color(205, 222, 240));
+                    String p2 = Lang.t("Press Space to Resume", "按空格继续");
+                    java.awt.FontMetrics pm2 = g.getFontMetrics();
+                    g.drawString(p2, bx + bw / 2 - pm2.stringWidth(p2) / 2, by + bh / 2 + 34);
                 }
+
+                //显示淘汰信息：破纪录时画战绩卡，普通淘汰只给提示与历史前五
+                if(die || ai_die) drawGameOverOverlay(g);
 
                 drawScoreFxs(g);//最后画分数特效，保证盖在棋盘之上
             }
@@ -489,19 +699,19 @@ public class Scene extends JFrame{
         Score.setText("0");
         Time.setText("");
         Amount.setText("0");
-        Weapon.setText("5");
         Status.setText(Lang.t("eating", "进食中"));
     }
 
     public void restart(){//重新开始游戏
         quit = true;
+        closeRecordCard();//关掉上一局弹出的战绩卡
         resetLabel();
-        speedIndex = SPEED_DEFAULT_INDEX;//每局重开都回到统一的初始速度档，避免上一局提速残留
+        speedIndex = difficulty;//新一局按所选难度决定起手速度档
         speedItems[speedIndex].setSelected(true);
         headItems[chosenHead].setSelected(true);
         bodyItems[0].setSelected(true);
 
-        food.removeAll();
+        if(food != null) food.removeAll();//防御：极端情况下食物集可能尚未建立
         food = null;
         food = new Foodset(this);
 
@@ -541,12 +751,17 @@ public class Scene extends JFrame{
             bodyItems[chosenHead].setSelected(true);
         }
 
-        timer.reset();
+        if(timer != null) timer.reset();//防御：计时器只在 run() 中建立
 
         die = false;
         ai_die = false;
         quit = false;
         pause = false;
+        newRecord = false;//新一局重置“新纪录”标记
+        newRank = -1;
+        resetRoundStats();//新一局重新计时
+        Best.setText("" + HighScore.get());
+        Level.setText(difficultyName());
         nextBgScore = SCORE_PER_BACKGROUND;//换背景的分数门槛按局重置
         updateInfos("Score", "0");//新的一局从 0 分开始
 
@@ -555,15 +770,15 @@ public class Scene extends JFrame{
 
     public void changeGameMode(int current_mode, int new_mode){
         quit = true;
+        closeRecordCard();//换模式时同样关掉战绩卡
         resetLabel();
-        speedIndex = SPEED_DEFAULT_INDEX;//切模式同样回到统一初始速度
+        speedIndex = difficulty;//切换模式后同样按难度决定起手速度
         speedItems[speedIndex].setSelected(true);
         headItems[chosenHead].setSelected(true);
         bodyItems[0].setSelected(true);
 
-        food.removeAll();
+        if(food != null) food.removeAll();
         food = null;
-        food = new Foodset(this);
 
         removeAllBrick();
         removeAllBoxes();
@@ -607,6 +822,7 @@ public class Scene extends JFrame{
         }
 
         gameMode = new_mode;
+        food = new Foodset(this);//按新模式重建食物（保底数量随模式与难度变化）
         initRightBar();
 
         timer.reset();
@@ -615,6 +831,11 @@ public class Scene extends JFrame{
         ai_die = false;
         quit = false;
         pause = false;
+        newRecord = false;
+        newRank = -1;
+        resetRoundStats();//换模式后同样重新计时
+        Best.setText("" + HighScore.get());
+        Level.setText(difficultyName());
         nextBgScore = SCORE_PER_BACKGROUND;//换背景的分数门槛按局重置
         updateInfos("Score", "0");//换模式后同样从 0 分开始
 
@@ -825,6 +1046,45 @@ public class Scene extends JFrame{
         }
     }
 
+    //淘汰界面：压暗棋盘 + 提示；破纪录的详细战绩由弹出的战绩卡展示
+    private void drawGameOverOverlay(Graphics2D g){
+        int rows = gameMap.length, cols = gameMap[0].length;
+        int bw = cols * pixel_per_unit, bh = rows * pixel_per_unit;
+        int centerX = padding + bw / 2;
+        int centerY = padding + bh / 2;
+
+        g.setColor(new Color(8, 12, 22, 190));
+        g.fillRect(padding, padding, bw, bh);
+
+        Font msgFont = new Font("微软雅黑", Font.BOLD | Font.ITALIC, 28);
+        g.setFont(msgFont);
+        g.setColor(Color.white);
+
+        String main = die ? Lang.t("You Died", "你被淘汰了") : Lang.t("AI Eliminated", "AI 已被淘汰");
+        String sub = Lang.t("Press Esc to Restart", "按 Esc 重新开始");
+        FontMetrics fm = g.getFontMetrics();
+        g.drawString(main, centerX - fm.stringWidth(main) / 2, centerY - 12);
+        g.drawString(sub, centerX - fm.stringWidth(sub) / 2, centerY + 24);
+
+        java.util.List<Integer> topScores = HighScore.top();
+        if(!topScores.isEmpty()){
+            g.setFont(new Font("微软雅黑", Font.BOLD, 18));
+            g.setColor(new Color(190, 208, 228));
+            String ht = Lang.t("Top 5 Scores", "历史前五");
+            FontMetrics fmh = g.getFontMetrics();
+            int hy = centerY + 70;
+            g.drawString(ht, centerX - fmh.stringWidth(ht) / 2, hy);
+
+            g.setFont(new Font("微软雅黑", Font.PLAIN, 17));
+            FontMetrics fmi = g.getFontMetrics();
+            for(int i = 0; i < topScores.size(); i++){
+                String row = (i + 1) + ".    " + topScores.get(i);
+                g.setColor(i + 1 == newRank ? new Color(255, 226, 130) : new Color(218, 228, 240));
+                g.drawString(row, centerX - fmi.stringWidth(row) / 2, hy + 28 + i * 24);
+            }
+        }
+    }
+
     //把所有尚未结束的分数特效画到棋盘上
     private void drawScoreFxs(Graphics2D g){
         long now = System.currentTimeMillis();
@@ -924,9 +1184,12 @@ public class Scene extends JFrame{
         }
 
         setFocusable(true);
+        pause = false;//先解除初始暂停，避免首帧画出暂停遮罩
+        resetRoundStats();//开局计时与食物计数清零
+        Best.setText("" + HighScore.get());
+        Level.setText(difficultyName());
         setVisible(true);
         timer = new Timer();
-        pause = false;
 
         //切换背景音乐：先停掉开始界面音乐（选模式、选角色期间一直沿用），再播放游戏内音乐
         Bgm menu = StartScreen.getMenuBgm();
@@ -979,6 +1242,7 @@ public class Scene extends JFrame{
         game.initUI();//初始化游戏界面
         game.showModeSelectDialog();//再选择单人/对抗
         game.showHeadSelectDialog();//最后选择角色
+        game.showDifficultyDialog();//选择难度
         game.run();//开始游戏
         System.out.println("\nGame start...\t" + Util.getSysTime());
     }
@@ -1049,6 +1313,7 @@ public class Scene extends JFrame{
 
     //每吃到一个普通食物调用一次；累计满5个自动切换一次背景
     public void onFoodEaten(int score) {
+        eatenCount++;//本局食物计数，用于破纪录卡片的战绩统计
         //分数跨过 50 的整数倍就换一套背景（一次吃 20 分也不会漏掉）
         while(score >= nextBgScore) {
             nextBgScore += SCORE_PER_BACKGROUND;
@@ -1151,6 +1416,108 @@ public class Scene extends JFrame{
         dialog.setVisible(true);
     }
 
+    //开局选择难度：休闲/标准/困难，分别对应起手速度、炸弹概率与场上食物量
+    private void showDifficultyDialog() {
+        JDialog dialog = new JDialog(this, Lang.t("Select Level", "选择难度"), true);
+        dialog.setSize(460, 360);
+        dialog.setResizable(false);
+        dialog.setLocationRelativeTo(this);
+
+        JPanel panel = new JPanel() {
+            @Override
+            protected void paintComponent(Graphics g1) {
+                Graphics2D g = (Graphics2D) g1;
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setPaint(new GradientPaint(0, 0, new Color(0xCF, 0xEC, 0xFF), 0, getHeight(), new Color(0xEC, 0xF9, 0xFF)));
+                g.fillRect(0, 0, getWidth(), getHeight());
+            }
+        };
+        panel.setLayout(null);
+
+        JLabel title = new JLabel(Lang.t("Choose Level", "选择难度"), SwingConstants.CENTER);
+        title.setFont(Lang.font(Font.BOLD, 22));
+        title.setForeground(new Color(0x6B, 0x41, 0x18));
+        title.setBounds(0, 22, 445, 30);
+        panel.add(title);
+
+        String[][] info = {
+                {Lang.t("Casual", "休闲"), Lang.t("Slow start, fewer bombs", "起手慢，炸弹少")},
+                {Lang.t("Normal", "标准"), Lang.t("Balanced speed and bombs", "速度与炸弹均衡")},
+                {Lang.t("Hard", "困难"), Lang.t("Fast start, more bombs", "起手快，炸弹多")}
+        };
+
+        for (int i = 0; i < 3; i++) {
+            GameButton b = new GameButton(info[i][0]);
+            b.setBounds(70, 70 + i * 66, 300, 46);
+            final int tag = i;
+            b.addActionListener(e -> {
+                difficulty = tag;
+                speedIndex = tag;
+                dialog.dispose();
+            });
+            panel.add(b);
+
+            JLabel hint = new JLabel(info[i][1], SwingConstants.CENTER);
+            hint.setFont(Lang.font(Font.PLAIN, 13));
+            hint.setForeground(new Color(0x7A, 0x6A, 0x5A));
+            hint.setBounds(70, 116 + i * 66, 300, 18);
+            panel.add(hint);
+        }
+
+        dialog.add(panel);
+        dialog.setVisible(true);
+    }
+
+    //查看历史前五战绩：随时可从菜单打开
+    private void showHistoryDialog() {
+        JDialog dialog = new JDialog(this, Lang.t("Score History", "历史记录"), true);
+        dialog.setSize(430, 430);
+        dialog.setResizable(false);
+        dialog.setLocationRelativeTo(this);
+
+        JPanel panel = new JPanel() {
+            @Override
+            protected void paintComponent(Graphics g1) {
+                Graphics2D g = (Graphics2D) g1;
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setPaint(new GradientPaint(0, 0, new Color(0xCF, 0xEC, 0xFF), 0, getHeight(), new Color(0xEC, 0xF9, 0xFF)));
+                g.fillRect(0, 0, getWidth(), getHeight());
+            }
+        };
+        panel.setLayout(null);
+
+        JLabel title = new JLabel(Lang.t("Top 5 Scores", "历史前五战绩"), SwingConstants.CENTER);
+        title.setFont(Lang.font(Font.BOLD, 22));
+        title.setForeground(new Color(0x6B, 0x41, 0x18));
+        title.setBounds(0, 20, 415, 30);
+        panel.add(title);
+
+        java.util.List<Integer> top = HighScore.top();
+        if (top.isEmpty()) {
+            JLabel empty = new JLabel(Lang.t("No records yet", "还没有记录，先玩一局吧"), SwingConstants.CENTER);
+            empty.setFont(Lang.font(Font.PLAIN, 15));
+            empty.setForeground(new Color(0x7A, 0x6A, 0x5A));
+            empty.setBounds(0, 110, 415, 24);
+            panel.add(empty);
+        } else {
+            for (int i = 0; i < top.size(); i++) {
+                JLabel row = new JLabel((i + 1) + "        " + top.get(i), SwingConstants.CENTER);
+                row.setFont(Lang.font(Font.BOLD, i == 0 ? 20 : 18));
+                row.setForeground(i == 0 ? new Color(0xC8, 0x8A, 0x00) : new Color(0x4A, 0x4A, 0x5A));
+                row.setBounds(0, 66 + i * 34, 415, 28);
+                panel.add(row);
+            }
+        }
+
+        GameButton close = new GameButton(Lang.t("Close", "关闭"));
+        close.setBounds(120, 330, 180, 48);
+        close.addActionListener(e -> dialog.dispose());
+        panel.add(close);
+
+        dialog.add(panel);
+        dialog.setVisible(true);
+    }
+
     //鼠标连击监听：左键双击切换速度，右键双击切换背景；用短计时器等后续点击，避免连击时误触发
     private class MyMouseListener extends MouseAdapter {
         @Override
@@ -1178,7 +1545,7 @@ public class Scene extends JFrame{
         public void keyPressed(KeyEvent e) {
             int key = e.getKeyCode();
             Direction direction = null;
-            if(gameMode != 1 && snake != null) direction = snake.getDirection();
+            if(gameMode != 1 && snake != null) direction = snake.getLastMove();
 
             if(key == KeyEvent.VK_RIGHT || key == KeyEvent.VK_D) {          //向右
                 if(!quit && snake != null && direction != Direction.LEFT && gameMode != 1) {
@@ -1199,18 +1566,17 @@ public class Scene extends JFrame{
             } else if(key == KeyEvent.VK_ESCAPE) {  //重新开始
                 restart();
             } else if(key == KeyEvent.VK_SPACE) {
+                if(die || ai_die) return;//已淘汰时只能按 Esc 重开，忽略暂停切换
                 if(!pause) {//暂停
                     pause = true;
+                    markPause(true);//暂停期间不计入存活时长
                     System.out.println("暂停...");
                 } else {//开始
                     pause = false;
+                    markPause(false);//恢复计时
                     System.out.println("开始...");
                 }
-            }
-
-    		//发射子弹
-            if (gameMode != 1 && snake != null && e.isShiftDown() && !pause) {//gameMode = 1表示界面上只有AI蛇
-                snake.fire();
+                paintPanel.repaint();//立即刷新暂停遮罩
             }
         }
 

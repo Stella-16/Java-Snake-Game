@@ -14,21 +14,23 @@ public class Foodset {
     private List<Food> food = new LinkedList<>();//用于描述食物的数组
     private Vector<Pos> food_coors = new Vector<>();
     private Vector<JLabel> food_labels = new Vector<>();
-    private static final int FOODKIND = 10;//0~4 普通食物 10分；5 子弹；6 炸弹；7 汉堡 / 8 薯条 / 9 鸡块 20分
-    private int[] point = new int[]{10, 10, 10, 10, 10, 0, 0, 20, 20, 20};//10种食物各自对应的得分（6号为炸弹，无得分）
-    private ImageIcon[] foodIcon = new ImageIcon[FOODKIND];//7种食物各自对应的图标（含炸弹）
+    private static final int FOODKIND = 9;//0~4 普通食物 10分；5 炸弹；6 汉堡 / 7 薯条 / 8 鸡块 20分
+    private int[] point = new int[]{10, 10, 10, 10, 10, 0, 20, 20, 20};//9种物件各自对应的得分（5号为炸弹，无得分）
+    private static final String[] ICON_FILE = {"food0","food1","food2","food3","food4","food6","food7","food8","food9"};//各物件对应的贴图文件名
+    private ImageIcon[] foodIcon = new ImageIcon[FOODKIND];//9种物件各自对应的图标（含炸弹）
     private int minFoods;//场上保底"可食用"食物数量（炸弹不计入）：对抗模式至少3个，单人模式至少4个
     private static final int MAX_FOODS = 8;//场上食物总数上限，避免铺满整屏
     private static final long LIFE_MS = 20000;//每个食物存活20秒，到期消失并刷新
     private javax.swing.Timer expireTimer;
 
-    /** 构造食物集合：加载 7 种食物图标，按模式确定保底数量，生成初始食物并启动到期清扫计时器 */
+    /** 构造食物集合：加载 9 种物件图标，按模式与难度确定保底数量，生成初始食物并启动到期清扫计时器 */
     public Foodset(Scene GameUI){
         this.GameUI = GameUI;
-        minFoods = GameUI.gameMode == 2 ? 3 : 4;
-        //加载6张食物的图片
+        minFoods = (GameUI.gameMode == 2 ? 3 : 4) + GameUI.getFoodBonus();//难度修正：休闲+1，困难-1
+        if(minFoods < 2) minFoods = 2;
+        //加载9张物件图片（子弹功能已移除，food5.png 不再使用）
         for(int i = 0;i < FOODKIND;i++) {
-            foodIcon[i] = new ImageIcon("food//food" + i + ".png");
+            foodIcon[i] = new ImageIcon("food//" + ICON_FILE[i] + ".png");
             foodIcon[i].setImage(foodIcon[i].getImage().getScaledInstance(28,28,Image.SCALE_SMOOTH));//保持图片的清晰
         }
 
@@ -44,23 +46,26 @@ public class Foodset {
     //生成一个随机食物并放到场上
     private Food spawnOne(){
         Random rand = new Random();
-        Pos coor = GameUI.randomCoor();
-        //随机到被占用格子时重试几次，避免叠到蛇身/箱子/食物上
-        for(int t = 0; t < 20 && GameUI.getMap()[coor.x][coor.y] != 0; t++){
-            coor = GameUI.randomCoor();
+        //抢占空地：只有该格此刻仍为空地才标记成食物，避免与蛇身/箱子抢同一格
+        Pos coor = null;
+        for(int t = 0; t < 20; t++){
+            Pos c = GameUI.randomCoor();
+            if(GameUI.tryPlaceFood(c)){
+                coor = c;
+                break;
+            }
         }
-        if(GameUI.getMap()[coor.x][coor.y] != 0) return null;
+        if(coor == null) return null;
 
+        double bomb = GameUI.getBombRate();//炸弹概率随难度变化
         double prob = rand.nextDouble();
         int foodtag;
-        if(prob < 0.08)       foodtag = 6;//炸弹 8%
-        else if(prob < 0.15)  foodtag = 5;//子弹 7%
-        else if(prob < 0.24)  foodtag = 7;//汉堡 9%
-        else if(prob < 0.33)  foodtag = 8;//薯条 9%
-        else if(prob < 0.42)  foodtag = 9;//鸡块 9%
-        else                  foodtag = rand.nextInt(5);//剩下的都是普通食物（各10分）
+        if(prob < bomb)               foodtag = 5;//炸弹
+        else if(prob < bomb + 0.09)   foodtag = 6;//汉堡 9%
+        else if(prob < bomb + 0.18)   foodtag = 7;//薯条 9%
+        else if(prob < bomb + 0.27)   foodtag = 8;//鸡块 9%
+        else                          foodtag = rand.nextInt(5);//剩下的都是普通食物（各10分）
 
-        GameUI.setMap(coor.x, coor.y, 2);
         Food newfood = new Food(foodtag, coor, foodIcon[foodtag]);
         newfood.expireAt = System.currentTimeMillis() + LIFE_MS;
         food.add(newfood);
@@ -85,11 +90,11 @@ public class Foodset {
         show();
     }
 
-    /** 统计场上可食用食物数量（炸弹 kind==6 不计入，吃到会死亡） */
+    /** 统计场上可食用食物数量（炸弹 kind==5 不计入，吃到会死亡） */
     private int countEdible(){
         int n = 0;
         for(Food node : food){
-            if(node.kind != 6) n++;
+            if(node.kind != 5) n++;
         }
         return n;
     }
@@ -128,7 +133,10 @@ public class Foodset {
     private void detachNode(Food node){
         node.label.setVisible(false);
         GameUI.remove(node.label);
-        GameUI.setMap(node.coor.x, node.coor.y, 0);//格子复位为空地
+        //只有该格仍然是“食物(2)”才复位成空地，避免把蛇身标记误擦成空地造成穿身
+        if(GameUI.getMap()[node.coor.x][node.coor.y] == 2){
+            GameUI.setMap(node.coor.x, node.coor.y, 0);
+        }
         for(int i = 0; i < food_coors.size(); i++){
             if(food_coors.get(i).x == node.coor.x && food_coors.get(i).y == node.coor.y){
                 food_coors.remove(i);
@@ -138,7 +146,7 @@ public class Foodset {
         }
     }
 
-    //查询某格食物种类：6=炸弹，-1=没有食物
+    //查询某格食物种类：5=炸弹，-1=没有食物
     public synchronized int getFoodKind(Pos p){
         for(Food node : food){
             if(node.coor.x == p.x && node.coor.y == p.y) return node.kind;
@@ -159,7 +167,7 @@ public class Foodset {
                 detachNode(node);
                 iter.remove();
 
-                if(kind == 6) {//炸弹：返回 -2 表示吃到炸弹，直接死亡
+                if(kind == 5) {//炸弹：返回 -2 表示吃到炸弹，直接死亡
                     return -2;
                 }
                 int score = point[kind];
